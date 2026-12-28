@@ -1,0 +1,70 @@
+/* Visuele effecten. Beweging staat alleen aan als iOS niet op "Verminder beweging" staat. */
+
+/* Kaart in het venster: kantelt mee met de vinger */
+#cardStage { position: relative; width: min(60%, 34dvh); aspect-ratio: 63 / 88; margin: 0 auto 18px; perspective: 700px; --glow: transparent; }
+#cardStage::before { content: ''; position: absolute; inset: -14% -30%; background: radial-gradient(closest-side, var(--glow), transparent); opacity: .5; }
+#card3d { position: relative; width: 100%; height: 100%; border-radius: 4.5% / 3.2%; touch-action: none; cursor: grab;
+          -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+          transform: rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg)); }
+#sheetImage { display: block; width: 100%; height: 100%; object-fit: contain; }
+#card3d span { position: absolute; inset: 0; border-radius: inherit; pointer-events: none; opacity: 0; }
+#card3d .shine { background: radial-gradient(circle at var(--mx, 50%) var(--my, 30%), rgba(255, 255, 255, .5), rgba(255, 255, 255, 0) 55%); mix-blend-mode: soft-light; }
+#card3d .rainbow { background: repeating-linear-gradient(115deg, #ff5f6d 0%, #ffc371 8%, #f9f871 16%, #6ee7b7 24%, #60a5fa 32%, #c084fc 40%, #ff5f6d 48%);
+                   background-size: 220% 220%; background-position: var(--mx, 30%) var(--my, 30%); mix-blend-mode: color-dodge; }
+#card3d.held .shine { opacity: 1; }
+#card3d.foil .rainbow { opacity: .15; }
+#card3d.foil.held .rainbow { opacity: .28; }
+
+/* Een complete serie krijgt een gouden balk */
+.set .bar.full div, #setProgress .bar.full div { background: #e0a818; }
+
+/* Sterren, confetti en de kaart die naar het album vliegt */
+.bit { position: fixed; z-index: 10; width: 16px; height: 16px; pointer-events: none; }
+.bit.star { clip-path: polygon(50% 0, 61% 38%, 100% 50%, 61% 62%, 50% 100%, 39% 62%, 0 50%, 39% 38%); }
+.bit.paper { width: 9px; height: 14px; border-radius: 2px; }
+.flying { position: fixed; z-index: 9; pointer-events: none; border-radius: 6px; }
+
+/* Leesstraal tijdens het scannen */
+#guide span { position: absolute; left: 0; right: 0; top: 50%; height: 3px; background: #5dcaa5; box-shadow: 0 0 14px 4px rgba(93, 202, 165, .7); opacity: 0; }
+.scanning #guide span { opacity: 1; }
+
+@keyframes page { from { opacity: 0; transform: translateY(10px); } }
+@keyframes deal { from { opacity: 0; transform: translateY(18px) scale(.9) rotate(-2deg); } }
+@keyframes grow { from { transform: scaleX(0); } }
+@keyframes rise { from { transform: translateY(100%); } }
+@keyframes fade { from { opacity: 0; } }
+@keyframes hint { 0% { transform: rotateY(-32deg) scale(.92); } 55% { transform: rotateY(12deg); } }
+@keyframes glint { from { background-position: 0% 0%; } to { background-position: 100% 100%; } }
+@keyframes beam { from { top: 0; } to { top: calc(100% - 3px); } }
+@keyframes flip { from { transform: perspective(500px) rotateY(95deg); } }
+@keyframes trace { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+
+@media (prefers-reduced-motion: no-preference) {
+  button { transition: transform .12s ease-out, background-color .2s, border-color .2s; }
+  button:active { transform: scale(.96); }
+  #card3d { transition: transform .5s cubic-bezier(.2, 1.4, .4, 1); }
+  #card3d.held { transition: transform .06s linear; }
+  #card3d span { transition: opacity .3s; }
+
+  .enter { animation: page .28s ease-out; }
+  .enter .bar div { transform-origin: left; animation: grow .8s cubic-bezier(.2, .8, .3, 1) backwards; }
+  .enter .grid .tile:nth-child(-n+15), .enter .set:nth-child(-n+10), .enter .prow { animation: deal .38s cubic-bezier(.2, .9, .3, 1.2) backwards; }
+  .enter .tile:nth-child(3n+2) { animation-delay: .05s; }
+  .enter .tile:nth-child(3n) { animation-delay: .1s; }
+  .enter .tile:nth-child(n+4) { animation-delay: .14s; }
+  .enter .tile:nth-child(n+7) { animation-delay: .2s; }
+  .enter .tile:nth-child(n+10) { animation-delay: .26s; }
+  .enter .set:nth-child(2) { animation-delay: .06s; }
+  .enter .set:nth-child(3) { animation-delay: .12s; }
+  .enter .set:nth-child(n+4) { animation-delay: .18s; }
+  .enter #chart .series { stroke-dasharray: 1; animation: trace 1s ease-out; }
+
+  dialog[open] { animation: rise .34s cubic-bezier(.2, .9, .3, 1); }
+  dialog[open]::backdrop { animation: fade .3s; }
+  dialog[open] #card3d:not(.held) { animation: hint .9s cubic-bezier(.3, .8, .3, 1); }
+  #card3d.foil:not(.held) .rainbow { animation: glint 6s ease-in-out infinite alternate; }
+  #scanCards .tile.best .face { animation: flip .5s cubic-bezier(.2, .9, .3, 1.2); }
+  .scanning #guide span { animation: beam .9s ease-in-out infinite alternate; }
+  .added { animation: deal .4s cubic-bezier(.2, .9, .3, 1.2); }
+  #toast:not(:empty) { animation: page .25s ease-out; }
+}

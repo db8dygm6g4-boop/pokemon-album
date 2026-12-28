@@ -14,6 +14,8 @@ function makeImage(src, alt = '') {
 }
 let toastTimer;
 function toast(text) {
+  // Een open kaartvenster ligt boven alles, dus dan hoort de melding daarin.
+  (el('sheet').open ? el('sheet') : document.body).append(el('toast'));
   el('toast').textContent = text;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { el('toast').textContent = ''; }, 3500);
@@ -36,7 +38,13 @@ function go(next) {
   for (const button of document.querySelectorAll('nav button')) {
     if (button.dataset.go === TABS[next]) button.setAttribute('aria-current', 'page'); else button.removeAttribute('aria-current');
   }
-  draw().finally(() => scrollTo(0, next === 'set' ? 0 : scrollAt[next] ?? 0));
+  // Alleen bij het openen van een scherm bewegen de onderdelen, niet bij elke bijwerking.
+  const section = el('view-' + next);
+  section.classList.add('enter');
+  draw().finally(() => {
+    scrollTo(0, next === 'set' ? 0 : scrollAt[next] ?? 0);
+    setTimeout(() => section.classList.remove('enter'), 1000);
+  });
 }
 async function draw() {
   const id = ++drawId, stale = () => id !== drawId;
@@ -64,7 +72,7 @@ function setButton(set, right, share) {
 function bar(share) {
   const fill = make('div');
   fill.style.width = Math.round(share * 100) + '%';
-  return make('div', { className: 'bar' }, fill);
+  return make('div', { className: 'bar' + (share === 1 ? ' full' : '') }, fill);
 }
 async function drawAlbum(stale) {
   const totals = collection.totals();
@@ -151,12 +159,15 @@ async function openSheet(card) {
   sheetCard = card;
   el('sheetName').textContent = card.name;
   el('sheetSet').textContent = `${card.set}, nummer ${card.localId}`;
-  el('sheetImage').hidden = !card.image;
+  el('cardStage').hidden = !card.image;
+  dressCard(null, false);
   if (card.image) el('sheetImage').src = card.image.replace('/low.', '/high.'); else el('sheetImage').removeAttribute('src');
   el('sheetVariants').replaceChildren(make('p', { className: 'soft' }, 'Laden…'));
   el('sheet').showModal();
   const [variants, details] = await Promise.all([getVariants(card.id), getCard(card.id).catch(() => null)]);
   if (sheetCard !== card) return;
+  const shiny = ['holo', 'reverse'].some(v => collection.count(card.id, v) > 0) || variants[0] === 'holo';
+  dressCard(details, shiny);
   // Een variant die al in het album zit, blijft altijd zichtbaar.
   const rows = Object.keys(VARIANTS).filter(v => variants.includes(v) || collection.count(card.id, v) > 0);
   el('sheetVariants').replaceChildren(...rows.map(v => stepper(card, v, priceOf(details, v))));
@@ -164,8 +175,12 @@ async function openSheet(card) {
 function stepper(card, variant, price) {
   const output = make('output', {}, String(collection.count(card.id, variant)));
   const change = by => async () => {
-    try { output.textContent = await collection.setCount(card, variant, collection.count(card.id, variant) + by); }
-    catch { toast('Opslaan is niet gelukt.'); }
+    try {
+      const isNew = by > 0 && !collection.totals().has(card.id);
+      output.textContent = await collection.setCount(card, variant, collection.count(card.id, variant) + by);
+      if (by > 0) sparkle(output, isNew ? 20 : 8, isNew ? 110 : 60);
+      if (isNew) checkComplete(card);
+    } catch { toast('Opslaan is niet gelukt.'); }
   };
   const minus = make('button', { type: 'button', onclick: change(-1) }, '−'), plus = make('button', { type: 'button', onclick: change(1) }, '+');
   minus.setAttribute('aria-label', `${VARIANTS[variant]}: een minder`);
@@ -180,6 +195,7 @@ el('sheet').onclick = event => {
 };
 el('sheet').onclose = () => {
   sheetCard = null;
+  document.body.append(el('toast'));
   el('added').hidden = true;
   draw();
 };
@@ -279,6 +295,7 @@ el('scan').onclick = async () => {
     el('added').hidden = true;
     current = null;
     const card = grabCard();
+    el('stage').classList.add('scanning');
     say('Kaart lezen… de eerste keer duurt langer.');
     await loadTesseract();
     const result = await recognise(card);
@@ -288,6 +305,7 @@ el('scan').onclick = async () => {
     say(error.name === 'NotAllowedError' ? 'Geen toestemming voor de camera.' : 'Mislukt: ' + (error.message || error));
   } finally {
     button.disabled = false;
+    el('stage').classList.remove('scanning');
   }
 };
 function showResult(result) {
@@ -307,6 +325,8 @@ async function finishScan(card, place) {
   if (!current) return;
   const result = current;
   current = null;
+  const picked = el('scanCards').children[place - 1];
+  if (card && picked) { flyToAlbum(picked.querySelector('.face'), card.image); sparkle(picked, 14, 100); }
   el('scanResult').hidden = true;
   log.push({ card: card ? `${card.name} ${card.localId} (${card.set})` : null, place, text: result.text, passes: result.passes,
              ms: result.ms, size: result.size, look: +(card?.look ?? 0).toFixed(2) });
@@ -316,10 +336,12 @@ async function finishScan(card, place) {
   if (!card) { say('Genoteerd als niet herkend. Leg de volgende kaart klaar.'); return; }
   try {
     const variant = (await getVariants(card.id))[0];
+    const isNew = !collection.totals().has(card.id);
     const count = await collection.setCount(card, variant, collection.count(card.id, variant) + 1);
     const price = priceOf(await getCard(card.id).catch(() => null), variant);
     lastAdded = card;
-    el('addedText').textContent = `${card.name} toegevoegd als ${VARIANTS[variant].toLowerCase()}${count > 1 ? ` (${count}x)` : ''}. ${price ? 'Waarde: ' + euro(price.value) : 'Prijs onbekend'}`;
+    if (isNew) checkComplete(card);
+    el('addedText').textContent = `${isNew ? 'Nieuw! ' : ''}${card.name} toegevoegd als ${VARIANTS[variant].toLowerCase()}${count > 1 ? ` (${count}x)` : ''}. ${price ? 'Waarde: ' + euro(price.value) : 'Prijs onbekend'}`;
     el('added').hidden = false;
     say('Leg de volgende kaart klaar.');
     el('stage').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -400,6 +422,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) stopC
 
 (async () => {
   drawLog();
+  setupTilt();
   try {
     await collection.load();
     navigator.storage?.persist?.().catch(() => {});

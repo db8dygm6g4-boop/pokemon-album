@@ -2,8 +2,8 @@
 // Laat de app ook zonder internet openen.
 // Eigen bestanden: eerst het net (zo komt een nieuwe versie direct door), anders de bewaarde kopie.
 // Kaartplaatjes en tekstherkenning: eerst de bewaarde kopie, want die veranderen niet.
-const APP = 'app-2', MEDIA = 'media-1';
-const FILES = ['./', 'index.html', 'style.css', 'data.js', 'scan.js', 'value.js', 'app.js', 'manifest.webmanifest', 'icon.png'];
+const APP = 'app-3', MEDIA = 'media-1';
+const FILES = ['./', 'index.html', 'style.css', 'effects.css', 'data.js', 'scan.js', 'value.js', 'effects.js', 'app.js', 'manifest.webmanifest', 'icon.png'];
 const MEDIA_HOSTS = ['assets.tcgdex.net', 'cdn.jsdelivr.net'];
 
 self.addEventListener('install', event => {

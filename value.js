@@ -109,6 +109,7 @@ async function drawValue(stale) {
       make('span', { className: 'line' }, make('span', {}, name), make('span', {}, euro(sum))), bar(sum / ranked[0][1]))));
   }
   body.replaceChildren(...parts);
+  if (el('view-value').classList.contains('enter')) countUp(parts[0], total, euro);
 }
 
 function valueRow({ entry, card, price }) {
@@ -154,7 +155,7 @@ function historyChart(days, onSelect) {
   }
   chart.append(svg('text', { x: left, y: H - 6 }, shortDate(days[0].date)), svg('text', { x: W - right, y: H - 6, 'text-anchor': 'end' }, shortDate(last.date)));
   const cross = svg('line', { class: 'cross', y1: top, y2: H - bottom }), dot = svg('circle', { class: 'dot', r: 5 });
-  chart.append(cross, svg('polyline', { class: 'series', points: days.map(d => `${x(d)},${y(d.total)}`).join(' ') }), dot);
+  chart.append(cross, svg('polyline', { class: 'series', pathLength: 1, points: days.map(d => `${x(d)},${y(d.total)}`).join(' ') }), dot);
   const select = day => {
     cross.setAttribute('x1', x(day)); cross.setAttribute('x2', x(day));
     dot.setAttribute('cx', x(day)); dot.setAttribute('cy', y(day.total));

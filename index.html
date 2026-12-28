@@ -13,6 +13,7 @@
 <link rel="icon" href="icon.png">
 <link rel="apple-touch-icon" href="icon.png">
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="effects.css">
 </head>
 <body>
 <main>
@@ -51,7 +52,7 @@
 
   <section id="view-scan" hidden>
     <h1>Scan een kaart</h1>
-    <div id="stage"><video id="video" playsinline muted autoplay></video><div id="guide"></div></div>
+    <div id="stage"><video id="video" playsinline muted autoplay></video><div id="guide"><span></span></div></div>
     <label class="zoom">Zoom <input id="zoom" type="range" min="1" max="4" step="0.1" value="2"></label>
     <button id="scan" class="main" type="button">Start de camera</button>
     <p id="scanStatus" class="soft" aria-live="polite">Vul het groene kader precies met de kaart. Wordt het beeld onscherp? Houd de iPhone verder weg en zoom in.</p>
@@ -91,7 +92,7 @@
 </main>
 
 <dialog id="sheet" aria-labelledby="sheetName">
-  <img id="sheetImage" alt="" crossorigin="anonymous">
+  <div id="cardStage"><div id="card3d"><img id="sheetImage" alt="" crossorigin="anonymous" draggable="false"><span class="rainbow"></span><span class="shine"></span></div></div>
   <h1 id="sheetName"></h1>
   <p id="sheetSet" class="soft"></p>
   <div id="sheetVariants"></div>
@@ -110,6 +111,7 @@
 <script src="data.js"></script>
 <script src="scan.js"></script>
 <script src="value.js"></script>
+<script src="effects.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
