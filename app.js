@@ -1,0 +1,411 @@
+'use strict';
+
+/* ---------- Hulpjes ---------- */
+function make(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children.filter(c => c !== null && c !== undefined));
+  return node;
+}
+function makeImage(src, alt = '') {
+  const image = make('img', { alt, loading: 'lazy', decoding: 'async' });
+  image.crossOrigin = 'anonymous';
+  image.src = src;
+  return image;
+}
+let toastTimer;
+function toast(text) {
+  el('toast').textContent = text;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el('toast').textContent = ''; }, 3500);
+}
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+const remember = (key, value) => { try { localStorage.setItem(key, value); } catch { /* alleen gemak, geen collectiegegevens */ } };
+const recall = key => { try { return localStorage.getItem(key); } catch { return null; } };
+
+/* ---------- Schermen ---------- */
+// Bewust geen adreswijzigingen: iOS kan dan in een beginscherm-app opnieuw cameratoestemming vragen.
+const TABS = { album: 'album', sets: 'album', set: 'album', scan: 'scan', search: 'search', value: 'value' };
+let view = 'album', drawId = 0;
+const scrollAt = {};
+
+function go(next) {
+  scrollAt[view] = scrollY;
+  if (view === 'scan' && next !== 'scan') stopCamera();
+  view = next;
+  for (const name in TABS) el('view-' + name).hidden = name !== next;
+  for (const button of document.querySelectorAll('nav button')) {
+    if (button.dataset.go === TABS[next]) button.setAttribute('aria-current', 'page'); else button.removeAttribute('aria-current');
+  }
+  draw().finally(() => scrollTo(0, next === 'set' ? 0 : scrollAt[next] ?? 0));
+}
+async function draw() {
+  const id = ++drawId, stale = () => id !== drawId;
+  try {
+    if (view === 'album') await drawAlbum(stale);
+    if (view === 'sets') await drawSets(stale);
+    if (view === 'set') await drawSet(stale);
+    if (view === 'search') drawSearch();
+    if (view === 'value') await drawValue(stale);
+  } catch (error) {
+    if (!stale()) toast(error.message || 'Er ging iets mis.');
+  }
+}
+
+/* ---------- Album ---------- */
+function setButton(set, right, share) {
+  const button = make('button', { type: 'button', className: 'set' },
+    set.logo ? makeImage(set.logo + '.webp') : make('span', { className: 'nologo' }),
+    make('span', {},
+      make('span', { className: 'line' }, make('span', { className: 'name' }, set.name), make('span', { className: 'soft' }, right)),
+      share === null ? null : bar(share)));
+  button.onclick = () => openSet(set.id);
+  return button;
+}
+function bar(share) {
+  const fill = make('div');
+  fill.style.width = Math.round(share * 100) + '%';
+  return make('div', { className: 'bar' }, fill);
+}
+async function drawAlbum(stale) {
+  const totals = collection.totals();
+  const setIds = [...new Set(collection.active().map(e => e.setId))];
+  const sum = [...totals.values()].reduce((a, b) => a + b, 0);
+  el('totals').textContent = totals.size
+    ? `${plural(totals.size, 'verschillende kaart', 'verschillende kaarten')}, ${sum} in totaal, ${plural(setIds.length, 'serie', 'series')}` : '';
+  drawBackupInfo();
+  if (!setIds.length) {
+    el('mySets').replaceChildren(make('p', { className: 'empty' }, 'Het album is nog leeg. Scan een kaart, zoek hem op, of kies hieronder een serie.'));
+    return;
+  }
+  const results = await Promise.allSettled(setIds.map(getSet));
+  if (stale()) return;
+  const rows = results.map((result, i) => {
+    if (result.status === 'rejected') {
+      const owned = new Set(collection.active().filter(e => e.setId === setIds[i]).map(e => e.cardId)).size;
+      return { share: -1, node: setButton({ id: setIds[i], name: setIds[i] }, plural(owned, 'kaart', 'kaarten'), null) };
+    }
+    const { regular } = splitSet(result.value);
+    const have = regular.filter(c => totals.has(c.id)).length, share = regular.length ? have / regular.length : 0;
+    return { share, node: setButton(result.value, `${have} / ${regular.length}`, share) };
+  });
+  el('mySets').replaceChildren(...rows.sort((a, b) => b.share - a.share).map(r => r.node));
+}
+
+async function drawSets(stale) {
+  const sets = await getSets();
+  if (stale()) return;
+  const words = el('setFilter').value.trim().toLowerCase();
+  const found = [...sets].reverse().filter(s => s.name.toLowerCase().includes(words));
+  el('setList').replaceChildren(...(found.length
+    ? found.map(s => setButton(s, plural(s.cardCount.total, 'kaart', 'kaarten'), null))
+    : [make('p', { className: 'empty' }, 'Geen serie gevonden.')]));
+}
+
+let openSetId = null, setFrom = 'album', filter = 'all';
+function openSet(id) {
+  openSetId = id;
+  setFrom = view;
+  el('setName').textContent = '';
+  el('setProgress').replaceChildren('Laden…');
+  el('setCards').replaceChildren();
+  go('set');
+}
+async function drawSet(stale) {
+  let set;
+  try { set = await getSet(openSetId); }
+  catch (error) { if (!stale()) el('setProgress').textContent = error.message; return; }
+  if (stale()) return;
+  const totals = collection.totals(), { regular, secret } = splitSet(set);
+  const have = list => list.filter(c => totals.has(c.id)).length;
+  el('setName').textContent = set.name;
+  el('setProgress').replaceChildren(
+    make('p', { className: 'soft' }, `${have(regular)} van ${regular.length} kaarten`, secret.length ? `, plus ${have(secret)} van ${secret.length} geheime` : ''),
+    bar(regular.length ? have(regular) / regular.length : 0));
+  for (const chip of document.querySelectorAll('[data-filter]')) chip.setAttribute('aria-pressed', chip.dataset.filter === filter);
+  const show = c => filter === 'all' || (filter === 'have') === totals.has(c.id);
+  const grid = list => make('div', { className: 'grid' }, ...list.map(c => tile(
+    { id: c.id, setId: set.id, name: c.name, localId: c.localId, set: set.name, image: c.image ? cardImage(c.image) : null }, totals.get(c.id) ?? 0, false)));
+  const parts = [], a = regular.filter(show), b = secret.filter(show);
+  if (a.length) parts.push(grid(a));
+  if (b.length) parts.push(make('h2', {}, 'Geheime kaarten'), grid(b));
+  if (!parts.length) parts.push(make('p', { className: 'empty' }, filter === 'miss' ? 'Compleet! Er ontbreekt niets.' : 'Nog geen kaarten uit deze serie.'));
+  el('setCards').replaceChildren(...parts);
+}
+
+// alwaysImage: toon het plaatje ook als de kaart nog niet in het album zit.
+function tile(card, count, alwaysImage, onTap = openSheet) {
+  const showImage = card.image && (count > 0 || alwaysImage);
+  const face = make('span', { className: 'face' + (count || alwaysImage ? '' : ' missing') }, showImage ? makeImage(card.image) : card.name);
+  const button = make('button', { type: 'button', className: 'tile' }, face,
+    count > 1 || (count && alwaysImage) ? make('span', { className: 'count' }, count + 'x') : null,
+    make('span', { className: 'label' }, showImage || alwaysImage ? `${card.localId} ${card.name}` : String(card.localId)),
+    alwaysImage ? make('span', { className: 'label soft' }, card.set) : null);
+  button.setAttribute('aria-label', `${card.name}, nummer ${card.localId}, ${card.set}, ${count ? count + ' in album' : 'ontbreekt'}`);
+  button.onclick = () => onTap(card);
+  return button;
+}
+
+/* ---------- Kaartvenster ---------- */
+let sheetCard = null;
+async function openSheet(card) {
+  sheetCard = card;
+  el('sheetName').textContent = card.name;
+  el('sheetSet').textContent = `${card.set}, nummer ${card.localId}`;
+  el('sheetImage').hidden = !card.image;
+  if (card.image) el('sheetImage').src = card.image.replace('/low.', '/high.'); else el('sheetImage').removeAttribute('src');
+  el('sheetVariants').replaceChildren(make('p', { className: 'soft' }, 'Laden…'));
+  el('sheet').showModal();
+  const [variants, details] = await Promise.all([getVariants(card.id), getCard(card.id).catch(() => null)]);
+  if (sheetCard !== card) return;
+  // Een variant die al in het album zit, blijft altijd zichtbaar.
+  const rows = Object.keys(VARIANTS).filter(v => variants.includes(v) || collection.count(card.id, v) > 0);
+  el('sheetVariants').replaceChildren(...rows.map(v => stepper(card, v, priceOf(details, v))));
+}
+function stepper(card, variant, price) {
+  const output = make('output', {}, String(collection.count(card.id, variant)));
+  const change = by => async () => {
+    try { output.textContent = await collection.setCount(card, variant, collection.count(card.id, variant) + by); }
+    catch { toast('Opslaan is niet gelukt.'); }
+  };
+  const minus = make('button', { type: 'button', onclick: change(-1) }, '−'), plus = make('button', { type: 'button', onclick: change(1) }, '+');
+  minus.setAttribute('aria-label', `${VARIANTS[variant]}: een minder`);
+  plus.setAttribute('aria-label', `${VARIANTS[variant]}: een meer`);
+  return make('div', { className: 'stepper' }, make('span', {}, VARIANTS[variant], make('span', { className: 'price soft' }, price ? euro(price.value) + ' ' : 'Prijs onbekend', changeMark(price))), make('div', {}, minus, output, plus));
+}
+el('sheetClose').onclick = () => el('sheet').close();
+// Tik buiten het venster om te sluiten; het venster staat onderaan, dus alleen erboven of ernaast.
+el('sheet').onclick = event => {
+  const box = el('sheet').getBoundingClientRect();
+  if (event.target === el('sheet') && (event.clientY < box.top || event.clientX < box.left || event.clientX > box.right)) el('sheet').close();
+};
+el('sheet').onclose = () => {
+  sheetCard = null;
+  el('added').hidden = true;
+  draw();
+};
+
+/* ---------- Zoeken ---------- */
+let found = [];
+function drawSearch() {
+  const totals = collection.totals();
+  el('searchCards').replaceChildren(...found.map(c => tile(c, totals.get(c.id) ?? 0, true)));
+}
+let searchId = 0;
+el('searchForm').onsubmit = async event => {
+  event.preventDefault();
+  const text = el('searchText').value.trim(), id = ++searchId;
+  if (!text) { el('searchStatus').textContent = 'Vul eerst een naam of nummer in.'; return; }
+  el('searchText').blur();
+  el('searchStatus').textContent = 'Zoeken…';
+  try {
+    let cards;
+    if (/\d/.test(text) && (text.includes('/') || /^[a-z]{2,4}\s?\d+$/i.test(text))) {
+      const totals = new Set((await getSets()).map(s => s.cardCount.official));
+      // "mew 25" telt als "mew 025", zoals het op de kaart staat.
+      const full = text.replace(/^([a-z]{3})\s?(\d{1,2})$/i, (_, code, n) => `${code} ${n.padStart(3, '0')}`);
+      cards = await findCards(parse(full, totals));
+    } else {
+      cards = await searchByName(text);
+    }
+    if (id !== searchId) return;
+    found = cards;
+    el('searchStatus').textContent = cards.length
+      ? plural(cards.length, 'kaart', 'kaarten') + ' gevonden. Tik op een kaart om hem toe te voegen.' : 'Niets gevonden. Controleer de Engelse naam of het nummer.';
+    drawSearch();
+  } catch (error) {
+    if (id === searchId) el('searchStatus').textContent = navigator.onLine === false ? 'Zoeken kan alleen met internet.' : 'Zoeken mislukt: ' + error.message;
+  }
+};
+
+/* ---------- Scannen ---------- */
+let stream = null, current = null, lastAdded = null;
+let log = [];
+try { log = JSON.parse(recall('scantest') || '[]'); } catch { /* begin met een lege uitslag */ }
+
+const say = text => { el('scanStatus').textContent = text; };
+const cameraLive = () => stream?.getVideoTracks()[0]?.readyState === 'live' && el('video').videoWidth > 0;
+
+let tesseractPromise;
+function loadTesseract() {
+  tesseractPromise ??= new Promise((resolve, reject) => {
+    const script = make('script', { src: 'https://cdn.jsdelivr.net/npm/tesseract.js@7.0.0/dist/tesseract.min.js' });
+    script.crossOrigin = 'anonymous';
+    script.onload = resolve;
+    script.onerror = () => { tesseractPromise = null; reject(new Error('Tekstherkenning kon niet worden geladen. Is er internet?')); };
+    document.head.append(script);
+  });
+  return tesseractPromise;
+}
+async function startCamera() {
+  if (!navigator.mediaDevices?.getUserMedia) throw new Error('De camera is niet beschikbaar op dit adres.');
+  const fresh = await navigator.mediaDevices.getUserMedia({
+    video: { facingMode: 'environment', width: { ideal: 3840 }, height: { ideal: 2160 } }, audio: false
+  });
+  if (view !== 'scan') { fresh.getTracks().forEach(t => t.stop()); return; }
+  stream = fresh;
+  el('video').srcObject = stream;
+  await el('video').play();
+}
+function stopCamera() {
+  stream?.getTracks().forEach(t => t.stop());
+  stream = null;
+  el('video').srcObject = null;
+  el('scan').textContent = 'Start de camera';
+}
+function grabCard() {
+  const video = el('video'), stage = el('stage').getBoundingClientRect(), guide = el('guide').getBoundingClientRect();
+  const vw = video.videoWidth, vh = video.videoHeight;
+  const scale = Math.max(stage.width / vw, stage.height / vh) * +el('zoom').value;
+  const w = guide.width / scale, h = guide.height / scale;
+  const canvas = make('canvas', { width: Math.round(w), height: Math.round(h) });
+  canvas.getContext('2d').drawImage(video, (vw - w) / 2, (vh - h) / 2, w, h, 0, 0, canvas.width, canvas.height);
+  return canvas;
+}
+el('scan').onclick = async () => {
+  const button = el('scan');
+  button.disabled = true;
+  try {
+    if (!cameraLive()) {
+      say('Camera starten…');
+      await startCamera();
+      if (!stream) return;
+      button.textContent = 'Scan kaart';
+      say('Vul het groene kader precies met de kaart en tik op Scan kaart.');
+      loadTesseract().then(getWorker).catch(() => {});
+      getSets().catch(() => {});
+      return;
+    }
+    el('scanResult').hidden = true;
+    el('added').hidden = true;
+    current = null;
+    const card = grabCard();
+    say('Kaart lezen… de eerste keer duurt langer.');
+    await loadTesseract();
+    const result = await recognise(card);
+    result.size = `${card.width}x${card.height}`;
+    showResult(result);
+  } catch (error) {
+    say(error.name === 'NotAllowedError' ? 'Geen toestemming voor de camera.' : 'Mislukt: ' + (error.message || error));
+  } finally {
+    button.disabled = false;
+  }
+};
+function showResult(result) {
+  current = result;
+  const totals = collection.totals();
+  el('scanCards').replaceChildren(...result.cards.map((card, i) => {
+    const node = tile(card, totals.get(card.id) ?? 0, true, () => finishScan(card, i + 1));
+    if (i === 0) node.classList.add('best');
+    addPrice(node, card);
+    return node;
+  }));
+  el('scanResult').hidden = false;
+  say(result.cards.length ? 'De eerste is de beste gok.' : 'Geen kaart gevonden. Scan opnieuw, of zoek de kaart op naam via Zoek.');
+  el('scanResult').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+async function finishScan(card, place) {
+  if (!current) return;
+  const result = current;
+  current = null;
+  el('scanResult').hidden = true;
+  log.push({ card: card ? `${card.name} ${card.localId} (${card.set})` : null, place, text: result.text, passes: result.passes,
+             ms: result.ms, size: result.size, look: +(card?.look ?? 0).toFixed(2) });
+  log = log.slice(-200);
+  remember('scantest', JSON.stringify(log));
+  drawLog();
+  if (!card) { say('Genoteerd als niet herkend. Leg de volgende kaart klaar.'); return; }
+  try {
+    const variant = (await getVariants(card.id))[0];
+    const count = await collection.setCount(card, variant, collection.count(card.id, variant) + 1);
+    const price = priceOf(await getCard(card.id).catch(() => null), variant);
+    lastAdded = card;
+    el('addedText').textContent = `${card.name} toegevoegd als ${VARIANTS[variant].toLowerCase()}${count > 1 ? ` (${count}x)` : ''}. ${price ? 'Waarde: ' + euro(price.value) : 'Prijs onbekend'}`;
+    el('added').hidden = false;
+    say('Leg de volgende kaart klaar.');
+    el('stage').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  } catch { say('Opslaan is niet gelukt. De kaart staat niet in het album.'); }
+}
+el('scanNone').onclick = () => finishScan(null, 0);
+el('addedEdit').onclick = () => { if (lastAdded) openSheet(lastAdded); };
+el('zoom').value = recall('zoom') || '2';
+const applyZoom = () => { el('video').style.transform = `scale(${el('zoom').value})`; };
+el('zoom').oninput = () => { applyZoom(); remember('zoom', el('zoom').value); };
+applyZoom();
+
+const lineFor = e => `${e.card ? (e.place === 1 ? 'Goed' : 'Keuze ' + e.place) : 'Niet herkend'}: ${e.card ?? '-'} | gelezen: ${e.text || 'niets'} | poging ${e.passes} | ${(e.ms / 1000).toFixed(1)} s | ${e.size} | gelijkenis ${e.look}`;
+function drawLog() {
+  const good = log.filter(e => e.place === 1).length, listed = log.filter(e => e.place > 1).length;
+  el('score').textContent = log.length ? `${good} van ${log.length} direct goed${listed ? `, ${listed} via keuze` : ''}` : 'nog geen scans';
+  el('log').replaceChildren(...log.map(e => make('li', {}, lineFor(e))).reverse());
+}
+el('logCopy').onclick = async () => {
+  try {
+    await navigator.clipboard.writeText([el('score').textContent, ...log.map(lineFor)].join('\n'));
+    toast('Uitslag gekopieerd.');
+  } catch { toast('Kopiëren lukte niet. Maak een schermafbeelding.'); }
+};
+el('logClear').onclick = () => {
+  if (!confirm('De scanuitslag wissen? Je album blijft staan.')) return;
+  log = [];
+  remember('scantest', '[]');
+  drawLog();
+};
+
+/* ---------- Back-up ---------- */
+function drawBackupInfo() {
+  const saved = +recall('lastBackup');
+  el('backupInfo').textContent = 'De collectie staat alleen op dit toestel. ' +
+    (saved ? 'Laatste back-up: ' + new Date(saved).toLocaleDateString('nl-NL', { day: 'numeric', month: 'long', year: 'numeric' }) + '.' : 'Er is nog geen back-up.');
+}
+el('backupSave').onclick = async () => {
+  if (!collection.active().length) { toast('Het album is nog leeg.'); return; }
+  const name = `kaartalbum-${new Date().toISOString().slice(0, 10)}.json`;
+  const file = new File([JSON.stringify(collection.export())], name, { type: 'application/json' });
+  try {
+    if (navigator.canShare?.({ files: [file] })) {
+      await navigator.share({ files: [file] });
+    } else {
+      const url = URL.createObjectURL(file);
+      make('a', { href: url, download: name }).click();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+    }
+    remember('lastBackup', Date.now());
+    drawBackupInfo();
+  } catch (error) {
+    if (error.name !== 'AbortError') toast('Back-up maken is niet gelukt.');
+  }
+};
+el('backupLoad').onclick = () => el('backupFile').click();
+el('backupFile').onchange = async () => {
+  const file = el('backupFile').files[0];
+  el('backupFile').value = '';
+  if (!file) return;
+  try {
+    const backup = collection.readBackup(await file.text()), { cards } = backup;
+    const now = collection.active().length;
+    if (now && !confirm(`Je huidige album (${plural(now, 'regel', 'regels')}) wordt vervangen door de back-up (${plural(cards.length, 'regel', 'regels')}). Doorgaan?`)) return;
+    await collection.replaceAll(backup);
+    toast('Back-up teruggezet.');
+    draw();
+  } catch (error) { toast(error.message || 'Terugzetten is niet gelukt.'); }
+};
+
+/* ---------- Start ---------- */
+for (const button of document.querySelectorAll('[data-go]')) button.onclick = () => go(button.dataset.go);
+for (const chip of document.querySelectorAll('[data-filter]')) chip.onclick = () => { filter = chip.dataset.filter; draw(); };
+el('allSets').onclick = () => go('sets');
+el('setBack').onclick = () => go(setFrom);
+el('setFilter').oninput = () => draw();
+document.addEventListener('visibilitychange', () => { if (document.hidden) stopCamera(); });
+
+(async () => {
+  drawLog();
+  try {
+    await collection.load();
+    navigator.storage?.persist?.().catch(() => {});
+  } catch {
+    toast('Opslag is niet beschikbaar. Gebruik geen privévenster.');
+  }
+  go('album');
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+})();
