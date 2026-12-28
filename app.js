@@ -140,14 +140,15 @@ async function drawSet(stale) {
   el('setCards').replaceChildren(...parts);
 }
 
-// alwaysImage: toon het plaatje ook als de kaart nog niet in het album zit.
-function tile(card, count, alwaysImage, onTap = openSheet) {
-  const showImage = card.image && (count > 0 || alwaysImage);
-  const face = make('span', { className: 'face' + (count || alwaysImage ? '' : ' missing') }, showImage ? makeImage(card.image) : card.name);
+// inColor: toon de kaart in kleur, ook als hij nog niet in het album zit (zoeken en scannen).
+function tile(card, count, inColor, onTap = openSheet) {
+  const face = make('span', { className: 'face' + (count || inColor ? '' : ' missing') }, card.image ? makeImage(card.image) : card.name);
+  // Lukt het plaatje niet, dan staat de naam er.
+  if (card.image) face.firstChild.onerror = () => face.replaceChildren(card.name);
   const button = make('button', { type: 'button', className: 'tile' }, face,
-    count > 1 || (count && alwaysImage) ? make('span', { className: 'count' }, count + 'x') : null,
-    make('span', { className: 'label' }, showImage || alwaysImage ? `${card.localId} ${card.name}` : String(card.localId)),
-    alwaysImage ? make('span', { className: 'label soft' }, card.set) : null);
+    count > 1 || (count && inColor) ? make('span', { className: 'count' }, count + 'x') : null,
+    make('span', { className: 'label' }, `${card.localId} ${card.name}`),
+    inColor ? make('span', { className: 'label soft' }, card.set) : null);
   button.setAttribute('aria-label', `${card.name}, nummer ${card.localId}, ${card.set}, ${count ? count + ' in album' : 'ontbreekt'}`);
   button.onclick = () => onTap(card);
   return button;
