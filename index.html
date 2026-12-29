@@ -55,7 +55,7 @@
     <div id="stage"><video id="video" playsinline muted autoplay></video><div id="guide"><span></span></div></div>
     <label class="zoom">Zoom <input id="zoom" type="range" min="1" max="4" step="0.1" value="2"></label>
     <button id="scan" class="main" type="button">Start de camera</button>
-    <p id="scanStatus" class="soft" aria-live="polite">Vul het groene kader precies met de kaart. Wordt het beeld onscherp? Houd de iPhone verder weg en zoom in.</p>
+    <p id="scanStatus" class="soft" aria-live="polite">Leg een kaart neer en houd hem in het groene kader. De app herkent hem vanzelf.</p>
     <div id="added" class="added" hidden><span id="addedText"></span><button id="addedEdit" type="button">Aanpassen</button></div>
     <div id="scanResult" hidden>
       <h2>Tik op de juiste kaart</h2>
@@ -65,16 +65,32 @@
     <details>
       <summary>Scanuitslag: <span id="score"></span></summary>
       <ul id="log"></ul>
-      <div class="row"><button id="logCopy" type="button">Kopieer uitslag</button><button id="logClear" type="button">Wis uitslag</button></div>
+      <div class="row"><button id="logCopy" type="button">Kopieer uitslag</button><button id="photoShare" type="button">Deel laatste foto</button><button id="logClear" type="button">Wis uitslag</button></div>
     </details>
   </section>
 
   <section id="view-search" hidden>
     <h1>Zoek een kaart</h1>
-    <form id="searchForm" class="row" role="search">
-      <input id="searchText" type="search" placeholder="Pikachu of 025/165" aria-label="Naam of nummer van de kaart" autocomplete="off" enterkeyhint="search">
-      <button class="main">Zoek</button>
-    </form>
+    <div class="searchbar">
+      <form id="searchForm" role="search">
+        <input id="searchText" type="search" placeholder="Pikachu of 025/165" aria-label="Naam of nummer van de kaart" autocomplete="off" enterkeyhint="search">
+        <button class="main">Zoek</button>
+      </form>
+      <div id="searchFilters" class="filters" hidden>
+        <select id="bySet" aria-label="Serie"></select>
+        <select id="byVariant" aria-label="Uitvoering">
+          <option value="">Uitvoering</option>
+          <option value="normal">Normaal</option>
+          <option value="holo">Holo</option>
+          <option value="reverse">Reverse holo</option>
+        </select>
+        <select id="bySort" aria-label="Sorteren">
+          <option value="new">Nieuwste</option>
+          <option value="up">Nummer ↑</option>
+          <option value="down">Nummer ↓</option>
+        </select>
+      </div>
+    </div>
     <p id="searchStatus" class="soft" aria-live="polite">Zoek op de Engelse naam, of op het nummer onderaan de kaart.</p>
     <div id="searchCards" class="grid"></div>
   </section>

@@ -202,11 +202,45 @@ el('sheet').onclose = () => {
 };
 
 /* ---------- Zoeken ---------- */
-let found = [];
+let found = [], foundName = null, variantIds = {};
+const byNumber = (a, b) => String(a.localId).localeCompare(String(b.localId), 'en', { numeric: true });
 function drawSearch() {
-  const totals = collection.totals();
-  el('searchCards').replaceChildren(...found.map(c => tile(c, totals.get(c.id) ?? 0, true)));
+  if (!found.length) { el('searchCards').replaceChildren(); return; }
+  const totals = collection.totals(), set = el('bySet').value, variant = el('byVariant').value, sort = el('bySort').value;
+  const shown = found.filter(c => (!set || c.setId === set) && (!variant || variantIds[variant]?.has(c.id)));
+  // Binnen een serie staat alles op nummer, ook als de nieuwste serie eerst komt.
+  if (sort === 'up') shown.sort(byNumber);
+  if (sort === 'down') shown.sort((a, b) => byNumber(b, a));
+  for (const id of ['bySet', 'byVariant']) el(id).classList.toggle('active', el(id).value !== '');
+  el('searchStatus').textContent = (shown.length === found.length ? plural(found.length, 'kaart', 'kaarten') : `${shown.length} van ${plural(found.length, 'kaart', 'kaarten')}`) +
+    (shown.length ? '. Tik op een kaart om hem toe te voegen.' : '. Pas de filters aan om meer te zien.');
+  el('searchCards').replaceChildren(...shown.map(c => tile(c, totals.get(c.id) ?? 0, true)));
 }
+// Vult de keuzelijst met alleen de series die in de uitslag voorkomen.
+function fillSets() {
+  const counts = new Map();
+  for (const c of found) counts.set(c.setId, { name: c.set, count: (counts.get(c.setId)?.count ?? 0) + 1 });
+  const chosen = el('bySet').value;
+  el('bySet').replaceChildren(make('option', { value: '' }, 'Serie'), ...[...counts].map(([id, s]) => make('option', { value: id }, `${s.name} (${s.count})`)));
+  el('bySet').value = counts.has(chosen) ? chosen : '';
+  el('searchFilters').hidden = !found.length;
+}
+async function loadVariant() {
+  const variant = el('byVariant').value, id = searchId;
+  if (!variant || variantIds[variant] || !found.length) return;
+  el('searchStatus').textContent = 'Uitvoeringen ophalen…';
+  const ids = await idsWithVariant(variant, foundName, found);
+  if (id === searchId) variantIds[variant] = ids;
+}
+const toTop = () => { if (scrollY > el('searchForm').parentNode.offsetTop) scrollTo(0, 0); };
+el('bySet').onchange = el('bySort').onchange = () => { drawSearch(); toTop(); };
+el('byVariant').onchange = async () => {
+  try { await loadVariant(); }
+  catch { el('byVariant').value = ''; toast('Filteren op uitvoering kan alleen met internet.'); }
+  drawSearch();
+  toTop();
+};
+el('searchText').onfocus = () => el('searchText').select();
 let searchId = 0;
 el('searchForm').onsubmit = async event => {
   event.preventDefault();
@@ -215,48 +249,41 @@ el('searchForm').onsubmit = async event => {
   el('searchText').blur();
   el('searchStatus').textContent = 'Zoeken…';
   try {
-    let cards;
+    let cards, name = null;
     if (/\d/.test(text) && (text.includes('/') || /^[a-z]{2,4}\s?\d+$/i.test(text))) {
       const totals = new Set((await getSets()).map(s => s.cardCount.official));
       // "mew 25" telt als "mew 025", zoals het op de kaart staat.
       const full = text.replace(/^([a-z]{3})\s?(\d{1,2})$/i, (_, code, n) => `${code} ${n.padStart(3, '0')}`);
       cards = await findCards(parse(full, totals));
     } else {
-      cards = await searchByName(text);
+      cards = await searchByName(name = text);
     }
     if (id !== searchId) return;
-    found = cards;
-    el('searchStatus').textContent = cards.length
-      ? plural(cards.length, 'kaart', 'kaarten') + ' gevonden. Tik op een kaart om hem toe te voegen.' : 'Niets gevonden. Controleer de Engelse naam of het nummer.';
+    [found, foundName, variantIds] = [cards, name, {}];
+    fillSets();
+    await loadVariant();
+    if (id !== searchId) return;
     drawSearch();
+    toTop();
+    if (!found.length) el('searchStatus').textContent = 'Niets gevonden. Controleer de Engelse naam of het nummer.';
   } catch (error) {
     if (id === searchId) el('searchStatus').textContent = navigator.onLine === false ? 'Zoeken kan alleen met internet.' : 'Zoeken mislukt: ' + error.message;
   }
 };
 
 /* ---------- Scannen ---------- */
-let stream = null, current = null, lastAdded = null;
+let stream = null, current = null, lastAdded = null, lastPhoto = null;
 let log = [];
-try { log = JSON.parse(recall('scantest') || '[]'); } catch { /* begin met een lege uitslag */ }
+try { log = JSON.parse(recall('scanlog') || '[]'); } catch { /* begin met een lege uitslag */ }
 
-const say = text => { el('scanStatus').textContent = text; };
+const say = text => { if (el('scanStatus').textContent !== text) el('scanStatus').textContent = text; };
 const cameraLive = () => stream?.getVideoTracks()[0]?.readyState === 'live' && el('video').videoWidth > 0;
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-let tesseractPromise;
-function loadTesseract() {
-  tesseractPromise ??= new Promise((resolve, reject) => {
-    const script = make('script', { src: 'https://cdn.jsdelivr.net/npm/tesseract.js@7.0.0/dist/tesseract.min.js' });
-    script.crossOrigin = 'anonymous';
-    script.onload = resolve;
-    script.onerror = () => { tesseractPromise = null; reject(new Error('Tekstherkenning kon niet worden geladen. Is er internet?')); };
-    document.head.append(script);
-  });
-  return tesseractPromise;
-}
 async function startCamera() {
   if (!navigator.mediaDevices?.getUserMedia) throw new Error('De camera is niet beschikbaar op dit adres.');
   const fresh = await navigator.mediaDevices.getUserMedia({
-    video: { facingMode: 'environment', width: { ideal: 3840 }, height: { ideal: 2160 } }, audio: false
+    video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false
   });
   if (view !== 'scan') { fresh.getTracks().forEach(t => t.stop()); return; }
   stream = fresh;
@@ -268,49 +295,84 @@ function stopCamera() {
   stream = null;
   el('video').srcObject = null;
   el('scan').textContent = 'Start de camera';
+  el('stage').classList.remove('scanning');
 }
+// Knipt het kader met een rand eromheen uit het camerabeeld. Klein is genoeg: het gaat om het hele plaatje, niet om de lettertjes.
+const PHOTO = { width: 258, height: 360, frame: { x: 129, y: 180, w: 206, h: 288 } };
 function grabCard() {
   const video = el('video'), stage = el('stage').getBoundingClientRect(), guide = el('guide').getBoundingClientRect();
   const vw = video.videoWidth, vh = video.videoHeight;
   const scale = Math.max(stage.width / vw, stage.height / vh) * +el('zoom').value;
-  const w = guide.width / scale, h = guide.height / scale;
-  const canvas = make('canvas', { width: Math.round(w), height: Math.round(h) });
-  canvas.getContext('2d').drawImage(video, (vw - w) / 2, (vh - h) / 2, w, h, 0, 0, canvas.width, canvas.height);
-  return canvas;
+  const h = guide.height / scale * PHOTO.height / PHOTO.frame.h, w = h * PHOTO.width / PHOTO.height;
+  const canvas = make('canvas', { width: PHOTO.width, height: PHOTO.height }), ctx = canvas.getContext('2d', { willReadFrequently: true });
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(video, (vw - w) / 2, (vh - h) / 2, w, h, 0, 0, canvas.width, canvas.height);
+  lastPhoto = canvas;
+  const { data, width, height } = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  return { data, width, height };
+}
+
+// Kijkt steeds opnieuw naar het camerabeeld, tot er een kaart zeker herkend is.
+let watching = false, guess = false, handled = new Set();
+async function watch() {
+  if (watching) return;
+  watching = true;
+  let before = null, misses = 0, since = Date.now();
+  try {
+    say('Kaartenlijst laden…');
+    const ask = await openScanner();
+    while (stream) {
+      if (current || el('sheet').open || !cameraLive()) { el('stage').classList.remove('scanning'); before = null; since = Date.now(); await wait(150); continue; }
+      el('stage').classList.add('scanning');
+      const started = performance.now(), wanted = guess;
+      const { sure, cards } = await ask('recognise', grabCard(), PHOTO.frame);
+      if (!stream) break;
+      const result = { cards, sure, ms: Math.round(performance.now() - started) }, name = sure ? cards[0].name : null;
+      // De kaart die net is afgehandeld telt pas weer mee als hij even uit beeld is geweest.
+      misses = handled.has(cards[0].id) && sure ? 0 : misses + 1;
+      if (misses > 2) handled.clear();
+      if (wanted) showResult(result);
+      else if (sure && name === before && !handled.has(cards[0].id)) {
+        // Alleen kaarten die er bijna hetzelfde uitzien blijven als keuze over.
+        showResult({ ...result, cards: cards.filter(c => c.look > cards[0].look - 0.06) });
+      } else {
+        say(sure && handled.has(cards[0].id) ? 'Leg de volgende kaart klaar.' : Date.now() - since < 7000 ? 'Houd een kaart in het groene kader.'
+          : 'Lukt het niet? Vul het kader met de kaart, voorkom glans, of tik op Toon beste gok.');
+      }
+      before = name;
+      await wait(60);
+    }
+  } catch (error) { say('Mislukt: ' + (error.message || error)); }
+  finally { watching = false; guess = false; el('stage').classList.remove('scanning'); }
 }
 el('scan').onclick = async () => {
   const button = el('scan');
-  button.disabled = true;
-  try {
-    if (!cameraLive()) {
-      say('Camera starten…');
-      await startCamera();
-      if (!stream) return;
-      button.textContent = 'Scan kaart';
-      say('Vul het groene kader precies met de kaart en tik op Scan kaart.');
-      loadTesseract().then(getWorker).catch(() => {});
-      getSets().catch(() => {});
-      return;
-    }
+  if (cameraLive()) { // meteen de beste gok tonen, ook als de app twijfelt
+    current = null;
     el('scanResult').hidden = true;
     el('added').hidden = true;
+    guess = true;
+    watch();
+    return;
+  }
+  button.disabled = true;
+  try {
+    say('Camera starten…');
+    await startCamera();
+    if (!stream) return;
+    button.textContent = 'Toon beste gok';
     current = null;
-    const card = grabCard();
-    el('stage').classList.add('scanning');
-    say('Kaart lezen… de eerste keer duurt langer.');
-    await loadTesseract();
-    const result = await recognise(card);
-    result.size = `${card.width}x${card.height}`;
-    showResult(result);
+    el('scanResult').hidden = true;
+    handled.clear();
+    watch();
   } catch (error) {
     say(error.name === 'NotAllowedError' ? 'Geen toestemming voor de camera.' : 'Mislukt: ' + (error.message || error));
-  } finally {
-    button.disabled = false;
-    el('stage').classList.remove('scanning');
-  }
+  } finally { button.disabled = false; }
 };
 function showResult(result) {
   current = result;
+  guess = false;
+  el('added').hidden = true;
   const totals = collection.totals();
   el('scanCards').replaceChildren(...result.cards.map((card, i) => {
     const node = tile(card, totals.get(card.id) ?? 0, true, () => finishScan(card, i + 1));
@@ -319,20 +381,21 @@ function showResult(result) {
     return node;
   }));
   el('scanResult').hidden = false;
-  say(result.cards.length ? 'De eerste is de beste gok.' : 'Geen kaart gevonden. Scan opnieuw, of zoek de kaart op naam via Zoek.');
+  say(!result.sure ? 'Ik twijfel. Dit zijn de beste gokken.' : result.cards.length > 1 ? 'Gevonden! Deze lijken veel op elkaar: kijk naar het nummer onderaan de kaart.' : 'Gevonden! Tik op de kaart om hem toe te voegen.');
   el('scanResult').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 }
 async function finishScan(card, place) {
   if (!current) return;
   const result = current;
   current = null;
+  handled = new Set(result.cards.map(c => c.id));
   const picked = el('scanCards').children[place - 1];
   if (card && picked) { flyToAlbum(picked.querySelector('.face'), card.image); sparkle(picked, 14, 100); }
   el('scanResult').hidden = true;
-  log.push({ card: card ? `${card.name} ${card.localId} (${card.set})` : null, place, text: result.text, passes: result.passes,
-             ms: result.ms, size: result.size, look: +(card?.look ?? 0).toFixed(2) });
+  log.push({ card: card ? `${card.name} ${card.localId} (${card.set})` : null, place, sure: result.sure, ms: result.ms,
+             seen: result.cards.slice(0, 3).map(c => `${c.name} ${c.id} ${c.look.toFixed(2)}`).join(', ') });
   log = log.slice(-200);
-  remember('scantest', JSON.stringify(log));
+  remember('scanlog', JSON.stringify(log));
   drawLog();
   if (!card) { say('Genoteerd als niet herkend. Leg de volgende kaart klaar.'); return; }
   try {
@@ -350,12 +413,12 @@ async function finishScan(card, place) {
 }
 el('scanNone').onclick = () => finishScan(null, 0);
 el('addedEdit').onclick = () => { if (lastAdded) openSheet(lastAdded); };
-el('zoom').value = recall('zoom') || '2';
+el('zoom').value = recall('zoom') || '1.5';
 const applyZoom = () => { el('video').style.transform = `scale(${el('zoom').value})`; };
 el('zoom').oninput = () => { applyZoom(); remember('zoom', el('zoom').value); };
 applyZoom();
 
-const lineFor = e => `${e.card ? (e.place === 1 ? 'Goed' : 'Keuze ' + e.place) : 'Niet herkend'}: ${e.card ?? '-'} | gelezen: ${e.text || 'niets'} | poging ${e.passes} | ${(e.ms / 1000).toFixed(1)} s | ${e.size} | gelijkenis ${e.look}`;
+const lineFor = e => `${e.card ? (e.place === 1 ? 'Goed' : 'Keuze ' + e.place) : 'Niet herkend'}: ${e.card ?? '-'} | ${e.sure ? 'zeker' : 'gok'} | gezien: ${e.seen} | ${(e.ms / 1000).toFixed(1)} s`;
 function drawLog() {
   const good = log.filter(e => e.place === 1).length, listed = log.filter(e => e.place > 1).length;
   el('score').textContent = log.length ? `${good} van ${log.length} direct goed${listed ? `, ${listed} via keuze` : ''}` : 'nog geen scans';
@@ -367,10 +430,18 @@ el('logCopy').onclick = async () => {
     toast('Uitslag gekopieerd.');
   } catch { toast('Kopiëren lukte niet. Maak een schermafbeelding.'); }
 };
+el('photoShare').onclick = () => {
+  if (!lastPhoto) { toast('Er is nog geen foto. Start eerst de camera.'); return; }
+  lastPhoto.toBlob(async blob => {
+    const file = new File([blob], 'scan.png', { type: 'image/png' });
+    try { await navigator.share({ files: [file] }); }
+    catch (error) { if (error.name !== 'AbortError') toast('Delen is niet gelukt.'); }
+  });
+};
 el('logClear').onclick = () => {
   if (!confirm('De scanuitslag wissen? Je album blijft staan.')) return;
   log = [];
-  remember('scantest', '[]');
+  remember('scanlog', '[]');
   drawLog();
 };
 

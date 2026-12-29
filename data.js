@@ -159,12 +159,18 @@ function splitSet(set) {
   const isRegular = (card, index) => /^\d+$/.test(card.localId) ? +card.localId <= official : index < official;
   return { regular: set.cards.filter(isRegular), secret: set.cards.filter((c, i) => !isRegular(c, i)) };
 }
+const nameQuery = (name, more) => `${API}/cards?${new URLSearchParams({ name, ...more, 'pagination:page': 1, 'pagination:itemsPerPage': 1000 })}`;
+// Geeft de kaart-id's die in deze uitvoering bestaan. Zonder naam (gezocht op nummer) kijkt hij per kaart.
+async function idsWithVariant(variant, name, cards) {
+  if (name) return new Set((await getJson(nameQuery(name, { [`variants.${variant}`]: true }))).map(c => c.id));
+  const details = await Promise.all(cards.map(c => getCard(c.id)));
+  return new Set(details.filter(d => d.variants?.[variant]).map(d => d.id));
+}
 async function searchByName(name) {
-  const query = new URLSearchParams({ name, 'pagination:page': 1, 'pagination:itemsPerPage': 250 });
-  const [cards, sets] = await Promise.all([getJson(`${API}/cards?${query}`), getSets()]);
+  const [cards, sets] = await Promise.all([getJson(nameQuery(name)), getSets()]);
   const names = new Map(sets.map(s => [s.id, s.name])), order = new Map(sets.map((s, i) => [s.id, i]));
   return cards.map(c => {
     const setId = c.id.slice(0, c.id.length - String(c.localId).length - 1);
     return { id: c.id, setId, name: c.name, localId: c.localId, set: names.get(setId), image: c.image ? cardImage(c.image) : null };
-  }).filter(c => c.set).sort((a, b) => order.get(b.setId) - order.get(a.setId)); // nieuwste serie eerst
+  }).filter(c => c.set).sort((a, b) => order.get(b.setId) - order.get(a.setId) || byNumber(a, b)); // nieuwste serie eerst
 }
