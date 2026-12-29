@@ -2,8 +2,8 @@
 // Laat de app ook zonder internet openen.
 // Eigen bestanden: eerst het net (zo komt een nieuwe versie direct door), anders de bewaarde kopie.
 // Kaartplaatjes: eerst de bewaarde kopie, want die veranderen niet.
-const APP = 'app-4', MEDIA = 'media-1';
-const FILES = ['./', 'index.html', 'style.css', 'effects.css', 'data.js', 'scan.js', 'match.js', 'cards.bin', 'value.js', 'effects.js', 'app.js', 'manifest.webmanifest', 'icon.png'];
+const APP = 'app-5', MEDIA = 'media-1';
+const FILES = ['./', 'index.html', 'style.css', 'effects.css', 'data.js', 'sync.js', 'scan.js', 'match.js', 'cards.bin', 'value.js', 'effects.js', 'app.js', 'manifest.webmanifest', 'icon.png'];
 const MEDIA_HOSTS = ['assets.tcgdex.net'];
 
 self.addEventListener('install', event => {
@@ -18,6 +18,7 @@ self.addEventListener('activate', event => {
 self.addEventListener('fetch', event => {
   const { request } = event, url = new URL(request.url);
   if (request.method !== 'GET') return;
+  if (url.origin === location.origin && url.pathname.includes('/api/')) return; // inloggen en synchroniseren gaan nooit via de bewaarde kopie
   if (url.origin === location.origin) event.respondWith(networkFirst(request));
   else if (MEDIA_HOSTS.includes(url.hostname)) event.respondWith(cacheFirst(request));
 });

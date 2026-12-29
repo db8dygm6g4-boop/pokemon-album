@@ -1,0 +1,19 @@
+[Unit]
+Description=Kaartalbum
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=kaartalbum
+Environment=APP_DIR=/opt/kaartalbum/app DB_PATH=/var/lib/kaartalbum/kaartalbum.db PORT=8000
+EnvironmentFile=/etc/kaartalbum.env
+ExecStart=/usr/bin/python3 -B /opt/kaartalbum/server/server.py
+Restart=always
+RestartSec=5
+StateDirectory=kaartalbum
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

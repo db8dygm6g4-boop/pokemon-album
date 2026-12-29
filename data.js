@@ -50,12 +50,16 @@ const collection = {
   async saveDay(day) {
     await dbRun('history', 'readwrite', s => s.put(day));
     this.history = [...this.history.filter(d => d.date !== day.date), day].sort((a, b) => a.date < b.date ? -1 : 1);
+    if (!day.synced) scheduleSync();
   },
   async setCount(card, variant, count) {
     const key = `${card.id}|${variant}`;
-    const entry = { key, cardId: card.id, setId: card.setId, variant, count: Math.max(0, Math.min(99, count)), updatedAt: Date.now() };
+    // Altijd later dan de vorige wijziging, ook als de klok van een ander toestel voorliep.
+    const updatedAt = Math.max(Date.now(), (this.entries.get(key)?.updatedAt ?? 0) + 1);
+    const entry = { key, cardId: card.id, setId: card.setId, variant, count: Math.max(0, Math.min(99, count)), updatedAt };
     await dbRun('cards', 'readwrite', s => s.put(entry));
     this.entries.set(key, entry);
+    scheduleSync();
     return entry.count;
   },
   count(cardId, variant) { return this.entries.get(`${cardId}|${variant}`)?.count ?? 0; },
@@ -68,7 +72,7 @@ const collection = {
   export() {
     return { app: 'kaartalbum', version: 1, savedAt: new Date().toISOString(),
              cards: this.active().map(({ cardId, setId, variant, count }) => ({ cardId, setId, variant, count })),
-             history: this.history };
+             history: this.history.map(({ date, total, cards, prices }) => ({ date, total, cards, prices })) };
   },
   // Controleert een back-up en geeft de kaarten terug, of een fout als het bestand niet klopt.
   readBackup(text) {
@@ -90,8 +94,8 @@ const collection = {
     return { cards: data.cards, history: history.map(({ date, total, cards, prices }) => ({ date, total, cards, prices })) };
   },
   async replaceAll({ cards, history = [] }) {
-    const now = Date.now(), next = new Map();
-    for (const e of this.entries.values()) next.set(e.key, { ...e, count: 0, updatedAt: now });
+    const now = Math.max(Date.now(), ...[...this.entries.values()].map(e => e.updatedAt + 1)), next = new Map();
+    for (const e of this.entries.values()) next.set(e.key, { ...e, count: 0, updatedAt: now, synced: false });
     for (const { cardId, setId, variant, count } of cards) {
       const key = `${cardId}|${variant}`;
       next.set(key, { key, cardId, setId, variant, count, updatedAt: now });
@@ -99,6 +103,31 @@ const collection = {
     await dbRun('cards', 'readwrite', s => { for (const e of next.values()) s.put(e); });
     this.entries = next;
     for (const day of history) await this.saveDay(day);
+    scheduleSync();
+  },
+  // Neemt over wat de server terugstuurt, behalve wat hier intussen alweer is gewijzigd.
+  async applyServer(data, sentCards, sentDays) {
+    const sent = new Map(sentCards.map(e => [e.key, e.updatedAt])), days = new Set(sentDays);
+    const cards = data.cards.filter(row => {
+      const mine = this.entries.get(row.key);
+      return !mine || mine.synced || mine.updatedAt === sent.get(row.key);
+    }).map(row => ({ ...row, synced: true }));
+    const history = data.history.filter(row => {
+      const mine = this.history.find(d => d.date === row.date);
+      return !mine || mine.synced || days.has(mine);
+    }).map(row => ({ ...row, synced: true }));
+    const changed = cards.some(row => (this.entries.get(row.key)?.count ?? 0) !== row.count);
+    if (cards.length) await dbRun('cards', 'readwrite', s => { for (const row of cards) s.put(row); });
+    for (const row of cards) this.entries.set(row.key, row);
+    for (const day of history) await this.saveDay(day);
+    return changed;
+  },
+  async markUnsynced() {
+    const all = [...this.entries.values()].map(e => ({ ...e, synced: false })), days = this.history.map(d => ({ ...d, synced: false }));
+    await dbRun('cards', 'readwrite', s => { for (const e of all) s.put(e); });
+    await dbRun('history', 'readwrite', s => { for (const d of days) s.put(d); });
+    this.entries = new Map(all.map(e => [e.key, e]));
+    this.history = days;
   }
 };
 

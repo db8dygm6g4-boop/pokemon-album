@@ -448,7 +448,15 @@ el('logClear').onclick = () => {
 /* ---------- Back-up ---------- */
 function drawBackupInfo() {
   const saved = +recall('lastBackup');
-  el('backupInfo').textContent = 'De collectie staat alleen op dit toestel. ' +
+  const { status, time } = syncState, waiting = [...collection.entries.values()].filter(e => !e.synced).length;
+  const where = {
+    ok: 'De collectie staat ook op je eigen server' + (time ? `, bijgewerkt om ${new Date(time).toLocaleTimeString('nl-NL', { hour: '2-digit', minute: '2-digit' })}. ` : '. '),
+    offline: `Je server is nu niet bereikbaar. ${waiting ? plural(waiting, 'wijziging wacht', 'wijzigingen wachten') + ' op verbinding. ' : ''}`,
+    login: 'Je moet opnieuw inloggen om je album bij te werken op de server. ',
+    error: 'Bijwerken op de server is niet gelukt. De app probeert het later opnieuw. '
+  }[status] ?? (status === 'none' ? 'De collectie staat alleen op dit toestel. ' : '');
+  el('syncLogin').hidden = status !== 'login';
+  el('backupInfo').textContent = where +
     (saved ? 'Laatste back-up: ' + new Date(saved).toLocaleDateString('nl-NL', { day: 'numeric', month: 'long', year: 'numeric' }) + '.' : 'Er is nog geen back-up.');
 }
 el('backupSave').onclick = async () => {
@@ -469,6 +477,8 @@ el('backupSave').onclick = async () => {
     if (error.name !== 'AbortError') toast('Back-up maken is niet gelukt.');
   }
 };
+// Een gewone paginawissel, zodat Cloudflare het inlogscherm kan tonen.
+el('syncLogin').onclick = () => { location.href = 'api/login'; };
 el('backupLoad').onclick = () => el('backupFile').click();
 el('backupFile').onchange = async () => {
   const file = el('backupFile').files[0];
@@ -502,5 +512,6 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) stopC
     toast('Opslag is niet beschikbaar. Gebruik geen privévenster.');
   }
   go('album');
+  scheduleSync(300);
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 })();

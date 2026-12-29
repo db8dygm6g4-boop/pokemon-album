@@ -9,7 +9,7 @@
 <meta name="theme-color" content="#f5f5f2" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#161615" media="(prefers-color-scheme: dark)">
 <title>Kaartalbum</title>
-<link rel="manifest" href="manifest.webmanifest">
+<link rel="manifest" href="manifest.webmanifest" crossorigin="use-credentials">
 <link rel="icon" href="icon.png">
 <link rel="apple-touch-icon" href="icon.png">
 <link rel="stylesheet" href="style.css">
@@ -24,6 +24,7 @@
     <div class="row"><button id="allSets" type="button" style="flex:1">Alle series bekijken</button></div>
     <h2>Back-up</h2>
     <p id="backupInfo" class="soft"></p>
+    <button id="syncLogin" type="button" hidden>Opnieuw inloggen</button>
     <div class="row">
       <button id="backupSave" type="button">Back-up bewaren</button>
       <button id="backupLoad" type="button">Terugzetten</button>
@@ -125,6 +126,7 @@
 </nav>
 
 <script src="data.js"></script>
+<script src="sync.js"></script>
 <script src="scan.js"></script>
 <script src="value.js"></script>
 <script src="effects.js"></script>
