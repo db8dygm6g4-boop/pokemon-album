@@ -2,7 +2,7 @@
 // Laat de app ook zonder internet openen.
 // Eigen bestanden: eerst het net (zo komt een nieuwe versie direct door), anders de bewaarde kopie.
 // Kaartplaatjes: eerst de bewaarde kopie, want die veranderen niet.
-const APP = 'app-5', MEDIA = 'media-1';
+const APP = 'app-6', MEDIA = 'media-1';
 const FILES = ['./', 'index.html', 'style.css', 'effects.css', 'data.js', 'sync.js', 'scan.js', 'match.js', 'cards.bin', 'value.js', 'effects.js', 'app.js', 'manifest.webmanifest', 'icon.png'];
 const MEDIA_HOSTS = ['assets.tcgdex.net'];
 

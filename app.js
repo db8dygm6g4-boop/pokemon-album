@@ -20,15 +20,26 @@ function toast(text) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { el('toast').textContent = ''; }, 3500);
 }
+const loading = text => make('span', { className: 'busy' }, text);
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const remember = (key, value) => { try { localStorage.setItem(key, value); } catch { /* alleen gemak, geen collectiegegevens */ } };
 const recall = key => { try { return localStorage.getItem(key); } catch { return null; } };
 
 /* ---------- Schermen ---------- */
 // Bewust geen adreswijzigingen: iOS kan dan in een beginscherm-app opnieuw cameratoestemming vragen.
-const TABS = { album: 'album', sets: 'album', set: 'album', scan: 'scan', search: 'search', value: 'value' };
-let view = 'album', drawId = 0;
+const TABS = { album: 'album', sets: 'sets', set: 'album', scan: 'scan', search: 'search', value: 'value' };
+let view = 'album', drawId = 0, enterTimer;
 const scrollAt = {};
+
+// Alleen bij het openen van een scherm bewegen de onderdelen, niet bij elke bijwerking.
+function playEnter() {
+  const section = el('view-' + view);
+  section.classList.remove('enter');
+  void section.offsetWidth; // laat de beweging opnieuw beginnen
+  section.classList.add('enter');
+  clearTimeout(enterTimer);
+  enterTimer = setTimeout(() => section.classList.remove('enter'), 1200);
+}
 
 function go(next) {
   scrollAt[view] = scrollY;
@@ -36,14 +47,13 @@ function go(next) {
   view = next;
   for (const name in TABS) el('view-' + name).hidden = name !== next;
   for (const button of document.querySelectorAll('nav button')) {
-    if (button.dataset.go === TABS[next]) button.setAttribute('aria-current', 'page'); else button.removeAttribute('aria-current');
+    if (button.dataset.go === (next === 'set' ? setFrom : TABS[next])) button.setAttribute('aria-current', 'page'); else button.removeAttribute('aria-current');
   }
-  // Alleen bij het openen van een scherm bewegen de onderdelen, niet bij elke bijwerking.
-  const section = el('view-' + next);
-  section.classList.add('enter');
-  draw().finally(() => {
+  el('view-' + next).classList.add('enter');
+  return draw().finally(() => {
+    if (view !== next) return;
     scrollTo(0, next === 'set' ? 0 : scrollAt[next] ?? 0);
-    setTimeout(() => section.classList.remove('enter'), 1000);
+    playEnter();
   });
 }
 async function draw() {
@@ -69,6 +79,19 @@ function setButton(set, right, share) {
   button.onclick = () => openSet(set.id);
   return button;
 }
+// Elke serie houdt altijd dezelfde kleur klapper.
+const COVERS = ['#c2353d', '#2867b8', '#23804f', '#7446a8', '#b2530e', '#0e7480', '#b0366f', '#3b4d85'];
+function binder(set, right, share) {
+  const star = () => make('span', { className: 'star' });
+  const plate = make('span', { className: 'plate' }, set.logo ? makeImage(set.logo + '.webp') : star());
+  if (set.logo) plate.firstChild.onerror = () => plate.replaceChildren(star());
+  const button = make('button', { type: 'button', className: 'binder' + (share === 1 ? ' full' : '') },
+    make('span', { className: 'cover' }, plate, make('span', { className: 'name' }, set.name), make('span', { className: 'tally' }, right), share === null ? null : bar(share)));
+  const sum = [...set.id].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7);
+  button.style.setProperty('--cover', COVERS[sum % COVERS.length]);
+  button.onclick = () => openBinder(button, set.id);
+  return button;
+}
 function bar(share) {
   const fill = make('div');
   fill.style.width = Math.round(share * 100) + '%';
@@ -78,11 +101,11 @@ async function drawAlbum(stale) {
   const totals = collection.totals();
   const setIds = [...new Set(collection.active().map(e => e.setId))];
   const sum = [...totals.values()].reduce((a, b) => a + b, 0);
-  el('totals').textContent = totals.size
-    ? `${plural(totals.size, 'verschillende kaart', 'verschillende kaarten')}, ${sum} in totaal, ${plural(setIds.length, 'serie', 'series')}` : '';
+  el('totals').replaceChildren(...[[totals.size, 'verschillend'], [sum, 'in totaal'], [setIds.length, setIds.length === 1 ? 'serie' : 'series']]
+    .map(([n, label]) => make('div', {}, make('b', {}, String(n)), make('span', {}, label))));
   drawBackupInfo();
   if (!setIds.length) {
-    el('mySets').replaceChildren(make('p', { className: 'empty' }, 'Het album is nog leeg. Scan een kaart, zoek hem op, of kies hieronder een serie.'));
+    el('mySets').replaceChildren(make('p', { className: 'empty' }, 'Het album is nog leeg. Scan een kaart, zoek hem op, of kies een serie.'));
     return;
   }
   const results = await Promise.allSettled(setIds.map(getSet));
@@ -90,11 +113,11 @@ async function drawAlbum(stale) {
   const rows = results.map((result, i) => {
     if (result.status === 'rejected') {
       const owned = new Set(collection.active().filter(e => e.setId === setIds[i]).map(e => e.cardId)).size;
-      return { share: -1, node: setButton({ id: setIds[i], name: setIds[i] }, plural(owned, 'kaart', 'kaarten'), null) };
+      return { share: -1, node: binder({ id: setIds[i], name: setIds[i] }, plural(owned, 'kaart', 'kaarten'), null) };
     }
     const { regular } = splitSet(result.value);
     const have = regular.filter(c => totals.has(c.id)).length, share = regular.length ? have / regular.length : 0;
-    return { share, node: setButton(result.value, `${have} / ${regular.length}`, share) };
+    return { share, node: binder(result.value, `${have} / ${regular.length}`, share) };
   });
   el('mySets').replaceChildren(...rows.sort((a, b) => b.share - a.share).map(r => r.node));
 }
@@ -114,7 +137,7 @@ function openSet(id) {
   openSetId = id;
   setFrom = view;
   el('setName').textContent = '';
-  el('setProgress').replaceChildren('Laden…');
+  el('setProgress').replaceChildren(loading('Laden…'));
   el('setCards').replaceChildren();
   go('set');
 }
@@ -163,7 +186,7 @@ async function openSheet(card) {
   el('cardStage').hidden = !card.image;
   dressCard(null, false);
   if (card.image) el('sheetImage').src = card.image.replace('/low.', '/high.'); else el('sheetImage').removeAttribute('src');
-  el('sheetVariants').replaceChildren(make('p', { className: 'soft' }, 'Laden…'));
+  el('sheetVariants').replaceChildren(make('p', { className: 'soft' }, loading('Laden…')));
   el('sheet').showModal();
   const [variants, details] = await Promise.all([getVariants(card.id), getCard(card.id).catch(() => null)]);
   if (sheetCard !== card) return;
@@ -228,7 +251,7 @@ function fillSets() {
 async function loadVariant() {
   const variant = el('byVariant').value, id = searchId;
   if (!variant || variantIds[variant] || !found.length) return;
-  el('searchStatus').textContent = 'Uitvoeringen ophalen…';
+  el('searchStatus').replaceChildren(loading('Uitvoeringen ophalen…'));
   const ids = await idsWithVariant(variant, foundName, found);
   if (id === searchId) variantIds[variant] = ids;
 }
@@ -247,7 +270,7 @@ el('searchForm').onsubmit = async event => {
   const text = el('searchText').value.trim(), id = ++searchId;
   if (!text) { el('searchStatus').textContent = 'Vul eerst een naam of nummer in.'; return; }
   el('searchText').blur();
-  el('searchStatus').textContent = 'Zoeken…';
+  el('searchStatus').replaceChildren(loading('Zoeken…'));
   try {
     let cards, name = null;
     if (/\d/.test(text) && (text.includes('/') || /^[a-z]{2,4}\s?\d+$/i.test(text))) {
@@ -390,7 +413,7 @@ async function finishScan(card, place) {
   current = null;
   handled = new Set(result.cards.map(c => c.id));
   const picked = el('scanCards').children[place - 1];
-  if (card && picked) { flyToAlbum(picked.querySelector('.face'), card.image); sparkle(picked, 14, 100); }
+  if (card && picked) catchCard(picked.querySelector('.face'), card.image);
   el('scanResult').hidden = true;
   log.push({ card: card ? `${card.name} ${card.localId} (${card.set})` : null, place, sure: result.sure, ms: result.ms,
              seen: result.cards.slice(0, 3).map(c => `${c.name} ${c.id} ${c.look.toFixed(2)}`).join(', ') });
@@ -497,7 +520,6 @@ el('backupFile').onchange = async () => {
 /* ---------- Start ---------- */
 for (const button of document.querySelectorAll('[data-go]')) button.onclick = () => go(button.dataset.go);
 for (const chip of document.querySelectorAll('[data-filter]')) chip.onclick = () => { filter = chip.dataset.filter; draw(); };
-el('allSets').onclick = () => go('sets');
 el('setBack').onclick = () => go(setFrom);
 el('setFilter').oninput = () => draw();
 document.addEventListener('visibilitychange', () => { if (document.hidden) stopCamera(); });
@@ -511,7 +533,8 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) stopC
   } catch {
     toast('Opslag is niet beschikbaar. Gebruik geen privévenster.');
   }
-  go('album');
+  // Bij traag internet niet blijven wachten: het album vult zich dan vanzelf.
+  Promise.all([Promise.race([go('album'), wait(4000)]), wait(1000)]).then(hideSplash);
   scheduleSync(300);
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 })();

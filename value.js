@@ -69,8 +69,8 @@ async function drawValue(stale) {
     body.replaceChildren(make('p', { className: 'empty' }, 'Het album is nog leeg. Voeg kaarten toe om hun waarde te zien.'));
     return;
   }
-  if (!body.children.length) status.textContent = 'Prijzen ophalen…';
-  const { rows, complete } = await loadValues((done, all) => { if (!stale() && all > 20 && done % 10 === 0) status.textContent = `Prijzen ophalen… ${done} van ${all}`; });
+  if (!body.children.length) status.replaceChildren(loading('Prijzen ophalen…'));
+  const { rows, complete } = await loadValues((done, all) => { if (!stale() && all > 20 && done % 10 === 0) status.replaceChildren(loading(`Prijzen ophalen… ${done} van ${all}`)); });
   if (stale()) return;
 
   const priced = rows.filter(r => r.price), total = priced.reduce((sum, r) => sum + r.total, 0);

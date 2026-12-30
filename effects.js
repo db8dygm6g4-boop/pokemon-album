@@ -31,7 +31,7 @@ function setupTilt() {
 }
 // Geeft de kaart een gloed in de kleur van het type, en een regenboogglans als hij glimt.
 function dressCard(details, foil) {
-  el('cardStage').style.setProperty('--glow', TYPE_COLORS[details?.types?.[0]] ?? 'transparent');
+  el('sheet').style.setProperty('--glow', TYPE_COLORS[details?.types?.[0]] ?? 'transparent');
   el('card3d').classList.toggle('foil', foil);
 }
 
@@ -58,24 +58,93 @@ function sparkle(node, count = 18, reach = 110) {
   const box = node.getBoundingClientRect();
   particles(box.left + box.width / 2, box.top + box.height / 2, count, reach, false);
 }
-// Laat de gescande kaart naar het album vliegen.
-function flyToAlbum(node, image) {
+// De gescande kaart verdwijnt in de bal, die daarna wiebelt en openspat in sterren.
+async function catchCard(node, image) {
   if (calm() || !image) return;
-  const from = node.getBoundingClientRect(), to = document.querySelector('nav [data-go=album]').getBoundingClientRect();
-  const copy = makeImage(image);
+  const from = node.getBoundingClientRect(), x = innerWidth / 2, y = innerHeight * 0.45;
+  const copy = makeImage(image), ball = make('div', { className: 'catcher' });
   copy.className = 'flying';
   copy.loading = 'eager';
   copy.style.cssText = `left:${from.left}px;top:${from.top}px;width:${from.width}px`;
-  document.body.append(copy);
-  const dx = to.left + to.width / 2 - from.left - from.width / 2, dy = to.top + 20 - from.top - from.width * 0.7;
-  copy.animate([
-    { transform: 'none', opacity: 1 },
-    { transform: `translate(${dx * 0.3}px, ${Math.min(-60, dy * 0.2 - 60)}px) scale(1.15) rotate(-6deg)`, opacity: 1, offset: 0.4 },
-    { transform: `translate(${dx}px, ${dy}px) scale(.12) rotate(14deg)`, opacity: 0.6 }
-  ], { duration: 850, easing: 'cubic-bezier(.4,0,.3,1)' }).finished.catch(() => {}).then(() => {
+  ball.style.cssText = `left:${x}px;top:${y}px`;
+  document.body.append(copy, ball);
+  const dx = x - from.left - from.width / 2, dy = y - from.top - from.height / 2;
+  try {
+    ball.animate([{ transform: 'translateY(60vh) rotate(-540deg)' }, { transform: 'none' }], { duration: 420, easing: 'cubic-bezier(.2,.7,.3,1)' });
+    await copy.animate([
+      { transform: 'none', opacity: 1 },
+      { transform: 'translateY(-30px) scale(1.12) rotate(-5deg)', opacity: 1, offset: 0.45 },
+      { transform: `translate(${dx}px, ${dy}px) scale(.05) rotate(20deg)`, opacity: 0.4 }
+    ], { duration: 720, easing: 'ease-in-out', fill: 'forwards' }).finished;
     copy.remove();
-    document.querySelector('nav [data-go=album] svg').animate([{ transform: 'scale(1)' }, { transform: 'scale(1.45)' }, { transform: 'scale(1)' }], { duration: 350 });
-  });
+    await ball.animate([
+      { transform: 'scale(1.25)' }, { transform: 'none', offset: 0.15 },
+      { transform: 'translateX(-8px) rotate(-20deg)', offset: 0.3 }, { transform: 'none', offset: 0.42 },
+      { transform: 'translateX(8px) rotate(20deg)', offset: 0.57 }, { transform: 'none', offset: 0.7 }, { transform: 'none' }
+    ], { duration: 900 }).finished;
+    sparkle(ball, 22, 130);
+    await ball.animate([{ transform: 'none', opacity: 1 }, { transform: 'scale(1.5)', opacity: 0 }], { duration: 260, fill: 'forwards' }).finished;
+  } catch { /* afgebroken: alleen opruimen */ } finally { copy.remove(); ball.remove(); }
+}
+
+/* ---------- Laadscherm ---------- */
+async function hideSplash() {
+  const splash = el('splash');
+  if (!splash) return;
+  playEnter();
+  const timing = { duration: 420, easing: 'cubic-bezier(.5,0,.8,.4)', fill: 'forwards' };
+  if (!calm()) {
+    const [top, bottom] = splash.querySelectorAll('i');
+    top.animate([{ transform: 'none' }, { transform: 'translateY(-60vh)' }], timing);
+    bottom.animate([{ transform: 'none' }, { transform: 'translateY(60vh)' }], timing);
+  }
+  splash.style.pointerEvents = 'none';
+  splash.animate([{ opacity: 1 }, { opacity: 0 }], { ...timing, delay: calm() ? 0 : 120 });
+  await wait(600);
+  splash.remove();
+}
+
+/* ---------- Klapper openen ---------- */
+// De klapper komt naar voren, de kaft draait open en je kijkt naar de eerste bladzijde.
+async function openBinder(button, setId) {
+  if (document.querySelector('.opening')) return;
+  if (calm()) { openSet(setId); return; }
+  const cover = button.querySelector('.cover'), from = cover.getBoundingClientRect();
+  const leaf = make('div', { className: 'leaf' }, ...Array.from({ length: 9 }, () => make('span')));
+  const lid = make('div', { className: 'lid' }, cover.cloneNode(true), make('div', { className: 'inside' }, cover.querySelector('.plate').cloneNode(true)));
+  const book = make('div', { className: 'book' }, leaf, lid), layer = make('div', { className: 'opening' }, book);
+  layer.setAttribute('aria-hidden', 'true');
+  book.style.cssText = `left:${from.left}px;top:${from.top}px;width:${from.width}px;height:${from.height}px`;
+  book.style.setProperty('--cover', button.style.getPropertyValue('--cover'));
+  document.body.append(layer);
+  // De plaatjes vullen de vakjes zodra ze er zijn; de beweging wacht daar niet op.
+  getSet(setId).then(set => {
+    const totals = collection.totals();
+    splitSet(set).regular.slice(0, 9).forEach((c, i) => {
+      if (!c.image) return;
+      const image = makeImage(cardImage(c.image));
+      image.loading = 'eager';
+      leaf.children[i].classList.toggle('missing', !totals.has(c.id));
+      leaf.children[i].append(image);
+    });
+  }).catch(() => {});
+  // Opengeslagen is hij twee keer zo breed, met de rug in het midden.
+  const scale = Math.min(innerWidth, 640) * 0.46 / from.width;
+  const place = (x, y, s) => `translate(${x - from.left - from.width / 2}px, ${y - from.top - from.height / 2}px) scale(${s})`;
+  const width = from.width * scale, middle = innerHeight * 0.45;
+  const closed = place(innerWidth / 2, middle, scale), open = place(innerWidth / 2 + width / 2, middle, scale), near = place(innerWidth / 2, middle, scale * 2.6);
+  const ease = 'cubic-bezier(.4,0,.2,1)';
+  layer.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 220 });
+  book.animate([{ transform: 'none' }, { transform: closed }], { duration: 360, easing: ease, fill: 'forwards' });
+  await wait(320);
+  lid.animate([{ transform: 'none' }, { transform: 'rotateY(-176deg)' }], { duration: 720, easing: ease, fill: 'forwards' });
+  book.animate([{ transform: closed }, { transform: open }], { duration: 720, easing: ease, fill: 'forwards' });
+  await wait(760);
+  openSet(setId);
+  book.animate([{ transform: open }, { transform: near }], { duration: 420, easing: 'ease-in', fill: 'forwards' });
+  layer.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 300, delay: 120, fill: 'forwards' });
+  await wait(430);
+  layer.remove();
 }
 // Viert het als met deze kaart alle gewone kaarten van de serie binnen zijn.
 async function checkComplete(card) {

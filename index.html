@@ -6,22 +6,23 @@
 <meta name="robots" content="noindex">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Kaartalbum">
-<meta name="theme-color" content="#f5f5f2" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#161615" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#c4ebff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0b1d33" media="(prefers-color-scheme: dark)">
 <title>Kaartalbum</title>
 <link rel="manifest" href="manifest.webmanifest" crossorigin="use-credentials">
-<link rel="icon" href="icon.png">
-<link rel="apple-touch-icon" href="icon.png">
+<link rel="icon" href="icon.png?v=2">
+<link rel="apple-touch-icon" href="icon.png?v=2">
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="effects.css">
 </head>
 <body>
+<div id="splash" role="status" aria-label="Kaartalbum wordt geladen"><div class="big"><i></i><i></i></div><b>Kaartalbum</b></div>
 <main>
   <section id="view-album">
     <h1>Mijn album</h1>
-    <p id="totals" class="soft"></p>
-    <div id="mySets" class="sets"></div>
-    <div class="row"><button id="allSets" type="button" style="flex:1">Alle series bekijken</button></div>
+    <div id="totals" class="stats"></div>
+    <div id="mySets" class="shelf"></div>
+    <div class="panel">
     <h2>Back-up</h2>
     <p id="backupInfo" class="soft"></p>
     <button id="syncLogin" type="button" hidden>Opnieuw inloggen</button>
@@ -30,10 +31,10 @@
       <button id="backupLoad" type="button">Terugzetten</button>
       <input id="backupFile" type="file" accept=".json,application/json" aria-label="Back-upbestand kiezen" hidden>
     </div>
+    </div>
   </section>
 
   <section id="view-sets" hidden>
-    <button class="plain" type="button" data-go="album">‹ Album</button>
     <h1>Alle series</h1>
     <div class="row"><input id="setFilter" type="search" placeholder="Zoek een serie" aria-label="Zoek een serie" autocomplete="off"></div>
     <div id="setList" class="sets"></div>
@@ -120,7 +121,8 @@
 
 <nav aria-label="Menu">
   <button type="button" data-go="album"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5c3-1 6-1 8 1 2-2 5-2 8-1v14c-3-1-6-1-8 1-2-2-5-2-8-1zM12 6v14"/></svg>Album</button>
-  <button type="button" data-go="scan"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>Scan</button>
+  <button type="button" data-go="sets"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h6v7H4zM14 4h6v7h-6zM4 14h6v6H4zM14 14h6v6h-6z"/></svg>Series</button>
+  <button type="button" data-go="scan"><span class="ball"></span>Scan</button>
   <button type="button" data-go="value"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19h16M5 15l4-5 4 3 6-8M15 5h4v4"/></svg>Waarde</button>
   <button type="button" data-go="search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>Zoek</button>
 </nav>
