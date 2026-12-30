@@ -160,6 +160,8 @@ def make_handler(app_dir, store, access):
                           '.webmanifest': 'application/manifest+json', '.bin': 'application/octet-stream'}
 
         def end_headers(self):
+            # Cloudflare mag niets bewaren, anders krijgt een toestel na een update nog uren oude bestanden.
+            self.send_header('Cache-Control', 'private, no-cache')
             self.send_header('X-Content-Type-Options', 'nosniff')
             self.send_header('X-Frame-Options', 'DENY')
             self.send_header('Referrer-Policy', 'same-origin')
@@ -170,7 +172,6 @@ def make_handler(app_dir, store, access):
             self.send_response(status)
             self.send_header('Content-Type', 'application/json')
             self.send_header('Content-Length', str(len(body)))
-            self.send_header('Cache-Control', 'no-store')
             self.end_headers()
             self.wfile.write(body)
 
@@ -189,7 +190,6 @@ def make_handler(app_dir, store, access):
                 self.send_response(303)
                 self.send_header('Location', '/')
                 self.send_header('Content-Length', '0')
-                self.send_header('Cache-Control', 'no-store')
                 self.end_headers()
             elif PUBLIC.fullmatch(path):
                 super().do_GET()

@@ -536,5 +536,5 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) stopC
   // Bij traag internet niet blijven wachten: het album vult zich dan vanzelf.
   Promise.all([Promise.race([go('album'), wait(4000)]), wait(1000)]).then(hideSplash);
   scheduleSync(300);
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=7').catch(() => {});
 })();
